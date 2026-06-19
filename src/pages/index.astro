@@ -1,0 +1,438 @@
+---
+// Hvaler Kiosk — prisliste & kalkulator
+// Oppdater prisene her, så følger resten av appen etter.
+type Product = {
+  id: string;
+  name: string;
+  type: "unit" | "weight";
+  price: number; // kr per stk, eller kr per hg for type "weight"
+};
+
+const products: Product[] = [
+  { id: "smagodt", name: "Smågodt", type: "weight", price: 20 },
+  { id: "sunlolly", name: "Sun Lolly", type: "unit", price: 10 },
+  { id: "chupa", name: "Chupa Chups", type: "unit", price: 5 },
+  { id: "mentos", name: "Mentos", type: "unit", price: 15 },
+  { id: "brus", name: "Brus 0,5L", type: "unit", price: 25 },
+  { id: "fanta", name: "Fanta boks", type: "unit", price: 15 },
+  { id: "pringles", name: "Pringles", type: "unit", price: 35 },
+  { id: "popcorn", name: "Popcorn", type: "unit", price: 15 },
+];
+---
+
+<html lang="nb">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#234734" />
+    <title>Hvaler Kiosk</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Zilla+Slab:wght@500;600;700&family=Work+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="title">
+          <h1>Hvaler Kiosk</h1>
+          <span>Prisliste &amp; kalkulator</span>
+        </div>
+      </header>
+
+      <!-- PRODUKTER -->
+      <section class="grid-wrap">
+        <div class="grid">
+          {
+            products.map((p) => (
+              <button
+                class:list={["card", { weight: p.type === "weight" }]}
+                data-id={p.id}
+                data-type={p.type}
+                data-price={p.price}
+              >
+                <span class="card-name">{p.name}</span>
+                <span class="card-price">
+                  <span class="price-num">{p.price}</span>
+                  <span class="price-unit">{p.type === "weight" ? "kr/hg" : "kr"}</span>
+                </span>
+                <span class="badge" hidden></span>
+              </button>
+            ))
+          }
+        </div>
+      </section>
+
+      <!-- TOTALLINJE -->
+      <button id="bar" class="bar" type="button">
+        <span class="bar-left">
+          <span class="bar-caret">▴</span>
+          <span class="bar-text">
+            <span class="bar-title">Bestilling</span>
+            <span id="count" class="bar-count">Tom – trykk for å åpne</span>
+          </span>
+        </span>
+        <span id="bar-total" class="bar-total">0 kr</span>
+      </button>
+
+      <!-- BESTILLING -->
+      <div id="overlay" class="overlay" hidden></div>
+      <div id="sheet" class="sheet" hidden>
+        <div class="sheet-handle"><span></span></div>
+        <div class="sheet-head">
+          <div class="sheet-title">
+            <h2>Bestilling</h2>
+            <span id="count-2"></span>
+          </div>
+          <button id="clear" class="clear" type="button">Tøm</button>
+        </div>
+        <div id="lines" class="lines"></div>
+        <div class="sheet-foot">
+          <span class="foot-label">Totalt</span>
+          <span id="sheet-total" class="foot-total">0 kr</span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      type Entry = { qty?: number; grams?: string };
+      const cart: Record<string, Entry> = {};
+      let sheetOpen = false;
+
+      const PRICES: Record<string, number> = {};
+      const TYPES: Record<string, "unit" | "weight"> = {};
+      const NAMES: Record<string, string> = {};
+      document.querySelectorAll<HTMLButtonElement>(".card").forEach((el) => {
+        const id = el.dataset.id!;
+        PRICES[id] = Number(el.dataset.price);
+        TYPES[id] = el.dataset.type as "unit" | "weight";
+        NAMES[id] = el.querySelector(".card-name")!.textContent!.trim();
+      });
+      // bevar produkt-rekkefølgen
+      const ORDER = [...document.querySelectorAll<HTMLButtonElement>(".card")].map((e) => e.dataset.id!);
+
+      const kr = (n: number) => {
+        const r = Math.round(n * 100) / 100;
+        const s = (r % 1 === 0 ? String(r) : r.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")).replace(".", ",");
+        return s + " kr";
+      };
+
+      function add(id: string) {
+        if (TYPES[id] === "weight") {
+          if (!cart[id]) cart[id] = { grams: "100" };
+        } else {
+          cart[id] = { qty: (cart[id]?.qty || 0) + 1 };
+        }
+        renderLines();
+        updateTotals();
+        updateBadges();
+      }
+      function inc(id: string) {
+        cart[id] = { qty: (cart[id]?.qty || 0) + 1 };
+        renderLines();
+        updateTotals();
+        updateBadges();
+      }
+      function dec(id: string) {
+        const q = (cart[id]?.qty || 0) - 1;
+        if (q <= 0) delete cart[id];
+        else cart[id] = { qty: q };
+        renderLines();
+        updateTotals();
+        updateBadges();
+      }
+      function setGrams(id: string, val: string) {
+        cart[id] = { grams: val.replace(/[^0-9.,]/g, "").replace(",", ".") };
+      }
+      function clearCart() {
+        for (const k of Object.keys(cart)) delete cart[k];
+        renderLines();
+        updateTotals();
+        updateBadges();
+      }
+
+      function lineTotal(id: string) {
+        const e = cart[id];
+        if (!e) return 0;
+        return TYPES[id] === "weight"
+          ? (parseFloat(e.grams || "0") || 0) / 100 * PRICES[id]
+          : (e.qty || 0) * PRICES[id];
+      }
+      function grandTotal() {
+        return ORDER.reduce((a, id) => a + lineTotal(id), 0);
+      }
+      function itemCount() {
+        let n = 0;
+        for (const id of ORDER) {
+          if (!cart[id]) continue;
+          n += TYPES[id] === "weight" ? 1 : cart[id].qty || 0;
+        }
+        return n;
+      }
+
+      const $ = <T extends Element = HTMLElement>(s: string) => document.querySelector<T>(s)!;
+      const linesEl = $("#lines");
+
+      function updateBadges() {
+        document.querySelectorAll<HTMLButtonElement>(".card").forEach((el) => {
+          const id = el.dataset.id!;
+          const badge = el.querySelector<HTMLElement>(".badge")!;
+          if (cart[id]) {
+            badge.hidden = false;
+            badge.textContent = TYPES[id] === "weight" ? "✓" : String(cart[id].qty || 0);
+          } else {
+            badge.hidden = true;
+          }
+        });
+      }
+
+      function updateTotals() {
+        const total = kr(grandTotal());
+        $("#bar-total").textContent = total;
+        $("#sheet-total").textContent = total;
+        const n = itemCount();
+        const label = n === 0 ? "Tom – trykk for å åpne" : n + (n === 1 ? " vare" : " varer");
+        $("#count").textContent = label;
+        $("#count-2").textContent = n === 0 ? "" : n + (n === 1 ? " vare" : " varer");
+      }
+
+      function renderLines() {
+        const ids = ORDER.filter((id) => cart[id]);
+        if (ids.length === 0) {
+          linesEl.innerHTML =
+            '<div class="empty"><div class="empty-title">Ingen varer enda</div><div>Trykk på varene for å legge dem til.</div></div>';
+          return;
+        }
+        linesEl.innerHTML = ids
+          .map((id) => {
+            const isWeight = TYPES[id] === "weight";
+            const total = kr(lineTotal(id));
+            if (isWeight) {
+              const grams = parseFloat(cart[id].grams || "0") || 0;
+              const hg = (Math.round((grams / 100) * 100) / 100).toString().replace(".", ",");
+              return `
+              <div class="line" data-id="${id}">
+                <div class="line-head">
+                  <div><div class="line-name">${NAMES[id]}</div><div class="line-meta">${PRICES[id]} kr/hg</div></div>
+                  <div class="line-total">${total}</div>
+                </div>
+                <div class="weight-row">
+                  <div class="weight-input">
+                    <input type="text" inputmode="decimal" value="${cart[id].grams ?? ""}" placeholder="0" data-grams="${id}" />
+                    <span class="weight-suffix">gram</span>
+                  </div>
+                  <span class="weight-hg">= ${hg} hg</span>
+                </div>
+              </div>`;
+            }
+            const qty = cart[id].qty || 0;
+            return `
+            <div class="line" data-id="${id}">
+              <div class="line-head">
+                <div><div class="line-name">${NAMES[id]}</div><div class="line-meta">${PRICES[id]} kr × ${qty}</div></div>
+                <div class="line-total">${total}</div>
+              </div>
+              <div class="qty-row">
+                <button class="qty-btn" data-dec="${id}">−</button>
+                <span class="qty-num">${qty}</span>
+                <button class="qty-btn" data-inc="${id}">+</button>
+              </div>
+            </div>`;
+          })
+          .join("");
+
+        linesEl.querySelectorAll<HTMLInputElement>("input[data-grams]").forEach((input) => {
+          input.addEventListener("input", () => {
+            const id = input.dataset.grams!;
+            setGrams(id, input.value);
+            const line = input.closest(".line")!;
+            line.querySelector(".line-total")!.textContent = kr(lineTotal(id));
+            const grams = parseFloat(cart[id].grams || "0") || 0;
+            const hg = (Math.round((grams / 100) * 100) / 100).toString().replace(".", ",");
+            line.querySelector(".weight-hg")!.textContent = "= " + hg + " hg";
+            updateTotals();
+          });
+        });
+      }
+
+      function openSheet() {
+        sheetOpen = true;
+        $("#sheet").hidden = false;
+        $("#overlay").hidden = false;
+      }
+      function closeSheet() {
+        sheetOpen = false;
+        $("#sheet").hidden = true;
+        $("#overlay").hidden = true;
+      }
+
+      // event-koblinger
+      document.querySelectorAll<HTMLButtonElement>(".card").forEach((el) => {
+        el.addEventListener("click", () => add(el.dataset.id!));
+      });
+      $("#bar").addEventListener("click", openSheet);
+      $("#overlay").addEventListener("click", closeSheet);
+      $("#clear").addEventListener("click", clearCart);
+      linesEl.addEventListener("click", (e) => {
+        const t = e.target as HTMLElement;
+        if (t.dataset.inc) inc(t.dataset.inc);
+        else if (t.dataset.dec) dec(t.dataset.dec);
+      });
+
+      renderLines();
+      updateTotals();
+      updateBadges();
+    </script>
+
+    <style is:global>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { height: 100%; }
+      body { background: #234734; font-family: "Work Sans", system-ui, sans-serif; }
+      button { font-family: inherit; border: none; background: none; }
+      input { font-family: inherit; }
+
+      .app {
+        position: relative;
+        height: 100vh;
+        max-width: 480px;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        background: #efe7d6;
+        color: #2a271f;
+        overflow: hidden;
+      }
+
+      .topbar {
+        flex: none;
+        display: flex;
+        align-items: center;
+        padding: 14px 18px;
+        background: #234734;
+        border-bottom: 3px solid #c69022;
+      }
+      .title { display: flex; flex-direction: column; }
+      .title h1 { font-family: "Zilla Slab", serif; font-weight: 700; font-size: 20px; color: #f4ecda; }
+      .title span { font-size: 12px; color: #a9bcab; letter-spacing: 0.3px; }
+
+      .grid-wrap { flex: 1; min-height: 0; overflow-y: auto; padding: 18px 16px 110px; -webkit-overflow-scrolling: touch; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
+
+      .card {
+        position: relative;
+        cursor: pointer;
+        text-align: left;
+        background: #fffdf7;
+        border: 1.5px solid #ddd2ba;
+        border-radius: 14px;
+        padding: 15px 14px 13px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        min-height: 122px;
+        box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04);
+        transition: transform 0.08s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+      }
+      .card.weight { background: #fbf4e3; border-color: #e3c98a; }
+      .card:active { transform: scale(0.97); border-color: #c69022; box-shadow: 0 2px 8px rgba(35, 71, 52, 0.16); }
+      .card-name { font-family: "Zilla Slab", serif; font-weight: 600; font-size: 17px; line-height: 1.12; color: #28281f; }
+      .card-price { margin-top: auto; display: flex; align-items: baseline; gap: 4px; }
+      .price-num { font-family: "Zilla Slab", serif; font-weight: 700; font-size: 24px; color: #234734; }
+      .price-unit { font-size: 12px; font-weight: 600; color: #9a8f73; }
+      .badge {
+        position: absolute;
+        top: -8px;
+        right: -8px;
+        min-width: 28px;
+        height: 28px;
+        padding: 0 7px;
+        border-radius: 14px;
+        background: #c69022;
+        border: 2px solid #efe7d6;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-family: "Zilla Slab", serif;
+        font-weight: 700;
+        font-size: 14px;
+        color: #fff;
+        animation: pop 0.18s ease;
+      }
+      .badge[hidden] { display: none; }
+
+      .bar {
+        position: absolute;
+        left: 0; right: 0; bottom: 0;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+        background: #234734;
+        border-top: 3px solid #c69022;
+        box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.18);
+      }
+      .bar-left { display: flex; align-items: center; gap: 9px; }
+      .bar-caret { font-size: 18px; color: #e9c87a; transform: translateY(-1px); }
+      .bar-text { display: flex; flex-direction: column; line-height: 1.1; text-align: left; }
+      .bar-title { font-family: "Zilla Slab", serif; font-weight: 600; font-size: 14px; color: #f4ecda; text-transform: uppercase; letter-spacing: 1px; }
+      .bar-count { font-size: 12px; color: #8ea391; }
+      .bar-total { font-family: "Zilla Slab", serif; font-weight: 700; font-size: 32px; color: #e9c87a; line-height: 0.9; }
+
+      .overlay { position: absolute; inset: 0; background: rgba(20, 30, 24, 0.5); animation: fadeIn 0.2s ease; z-index: 5; }
+      .overlay[hidden] { display: none; }
+
+      .sheet {
+        position: absolute;
+        left: 0; right: 0; bottom: 0;
+        height: 82%;
+        display: flex;
+        flex-direction: column;
+        background: #234734;
+        border-radius: 20px 20px 0 0;
+        animation: slideUp 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+        z-index: 6;
+        overflow: hidden;
+      }
+      .sheet[hidden] { display: none; }
+      .sheet-handle { flex: none; display: flex; justify-content: center; padding-top: 9px; }
+      .sheet-handle span { width: 40px; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.25); }
+      .sheet-head { flex: none; display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; }
+      .sheet-title { display: flex; align-items: baseline; gap: 9px; }
+      .sheet-title h2 { font-family: "Zilla Slab", serif; font-weight: 600; font-size: 19px; color: #f4ecda; }
+      .sheet-title span { font-size: 13px; color: #8ea391; }
+      .clear { cursor: pointer; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(244, 236, 218, 0.22); color: #c9b89a; }
+
+      .lines { flex: 1; overflow-y: auto; padding: 6px 16px 16px; display: flex; flex-direction: column; gap: 10px; -webkit-overflow-scrolling: touch; }
+      .empty { margin: auto; text-align: center; padding: 48px 24px; color: #7e937f; font-size: 13.5px; line-height: 1.5; }
+      .empty-title { font-family: "Zilla Slab", serif; font-size: 18px; color: #a9bcab; margin-bottom: 6px; }
+
+      .line { background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 12px; padding: 13px 14px; }
+      .line-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; margin-bottom: 11px; }
+      .line-name { font-family: "Zilla Slab", serif; font-weight: 600; font-size: 16px; color: #f4ecda; line-height: 1.2; }
+      .line-meta { font-size: 11.5px; color: #8ea391; margin-top: 2px; }
+      .line-total { font-family: "Zilla Slab", serif; font-weight: 700; font-size: 18px; color: #e9c87a; white-space: nowrap; }
+
+      .qty-row { display: flex; align-items: center; gap: 14px; }
+      .qty-btn { cursor: pointer; width: 42px; height: 42px; border-radius: 10px; background: rgba(255, 255, 255, 0.1); color: #f4ecda; font-size: 26px; line-height: 1; user-select: none; }
+      .qty-btn:active { background: rgba(255, 255, 255, 0.2); }
+      .qty-num { font-family: "Zilla Slab", serif; font-weight: 700; font-size: 19px; color: #f4ecda; min-width: 26px; text-align: center; }
+
+      .weight-row { display: flex; align-items: center; gap: 10px; }
+      .weight-input { position: relative; flex: 1; }
+      .weight-input input { width: 100%; background: rgba(0, 0, 0, 0.22); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 10px; padding: 11px 50px 11px 13px; color: #f4ecda; font-family: "Zilla Slab", serif; font-weight: 700; font-size: 19px; outline: none; }
+      .weight-suffix { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); font-size: 13px; font-weight: 600; color: #8ea391; }
+      .weight-hg { font-size: 12px; color: #8ea391; white-space: nowrap; }
+
+      .sheet-foot { flex: none; padding: 16px 22px calc(18px + env(safe-area-inset-bottom, 0px)); border-top: 1px solid rgba(255, 255, 255, 0.1); background: #1f4030; display: flex; align-items: center; justify-content: space-between; }
+      .foot-label { font-family: "Zilla Slab", serif; font-weight: 600; font-size: 15px; text-transform: uppercase; letter-spacing: 1.5px; color: #a9bcab; }
+      .foot-total { font-family: "Zilla Slab", serif; font-weight: 700; font-size: 40px; line-height: 0.9; color: #e9c87a; }
+
+      @keyframes pop { 0% { transform: scale(0.85); } 60% { transform: scale(1.12); } 100% { transform: scale(1); } }
+      @keyframes slideUp { from { transform: translateY(100%); } to { transform: translateY(0); } }
+      @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    </style>
+  </body>
+</html>
