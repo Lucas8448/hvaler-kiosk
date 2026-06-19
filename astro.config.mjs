@@ -1,4 +1,6 @@
 import { defineConfig } from 'astro/config';
 
 // https://astro.build
-export default defineConfig({});
+export default defineConfig({
+  site: 'https://kiosk.l3s.me',
+});
