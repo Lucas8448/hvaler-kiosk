@@ -29,5 +29,5 @@ jobs:
       - run: echo "Skipping Cloudflare Pages deploy because required secrets are not configured."
         if: ${{ env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == '' }}
 
-      - run: npx wrangler pages deploy dist --project-name=kiosk-l3s-me
+      - run: npx wrangler pages deploy dist --project-name=hvaler-kiosk
         if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
